@@ -16,7 +16,12 @@ import {
   type SensorVariableId,
 } from '../../../services/sensorService';
 import { fetchLatestWind } from '../../../services/windService';
-import { formatStationDisplayName } from '../../../services/dendraStationService';
+import {
+  formatStationDisplayName,
+  fetchServiceUnitsMap,
+  fetchFieldAliasMap,
+  parseFieldAlias,
+} from '../../../services/dendraStationService';
 import {
   dendraLatestActiveSinceLiteral,
   isWithinDendraLatestActiveWindow,
@@ -104,6 +109,13 @@ async function fetchGenericLatestReadings(
   const payload = (await response.json()) as QueryResponse;
   if (payload.error?.message) throw new Error(payload.error.message);
 
+  // Units/aliases now come from the published Units table + field aliases
+  // (the inline per-column `unit` attribute no longer exists on Latest rows).
+  const [unitsMap, aliasMap] = await Promise.all([
+    fetchServiceUnitsMap(serviceUrl),
+    fetchFieldAliasMap(serviceUrl),
+  ]);
+
   const nowMs = Date.now();
   const readings: GenericLatestReading[] = [];
   for (const feature of payload.features ?? []) {
@@ -130,7 +142,10 @@ async function fetchGenericLatestReadings(
     const stationName = typeof attrs.station_name === 'string'
       ? attrs.station_name
       : `Station ${stationId}`;
-    const unit = typeof attrs.unit === 'string' ? attrs.unit : '';
+    const fieldLower = picked.field.toLowerCase();
+    const unit = unitsMap.get(fieldLower)
+      ?? parseFieldAlias(aliasMap.get(fieldLower)).unit
+      ?? '';
 
     readings.push({
       stationId,
