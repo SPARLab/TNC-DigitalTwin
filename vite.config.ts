@@ -1,9 +1,37 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+
+// /login and /admin are a separately built dashboard in public/admin.
+// Vite's SPA fallback would otherwise serve the Digital Twin index.html.
+function serveAdminDashboard(): Plugin {
+  const rewriteAdminEntry = (url: string | undefined): string | undefined => {
+    if (!url) return url
+    const [pathname, search = ''] = url.split('?')
+    const isAdminAsset = pathname.startsWith('/admin/') && /\.[a-zA-Z0-9]+$/.test(pathname)
+    if (isAdminAsset) return url
+    if (pathname === '/login' || pathname === '/login/' || pathname === '/admin' || pathname.startsWith('/admin/')) {
+      return `/admin/index.html${search ? `?${search}` : ''}`
+    }
+    return url
+  }
+
+  const attach = (server: { middlewares: { use: (fn: (req: { url?: string }, res: unknown, next: () => void) => void) => void } }) => {
+    server.middlewares.use((req, _res, next) => {
+      req.url = rewriteAdminEntry(req.url)
+      next()
+    })
+  }
+
+  return {
+    name: 'serve-admin-dashboard',
+    configureServer: attach,
+    configurePreviewServer: attach,
+  }
+}
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), serveAdminDashboard()],
   optimizeDeps: {
     // @arcgis/core is deep-imported one module at a time, so any new import pulls
     // a dependency Vite has not pre-bundled and triggers a re-optimize. On Windows

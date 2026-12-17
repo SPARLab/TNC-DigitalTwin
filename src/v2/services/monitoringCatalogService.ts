@@ -10,8 +10,10 @@
 
 import { CacheTTL, getCachedOrFetch } from '../../services/cacheService';
 
-const DATASETS_TABLE_URL =
-  'https://dangermondpreserve-spatial.com/server/rest/services/Dangermond_Preserve_Data_Catalog/FeatureServer/1';
+const CATALOG_FEATURE_SERVER =
+  'https://dangermondpreserve-spatial.com/server/rest/services/Dangermond_Preserve_Data_Catalog/FeatureServer';
+const DATASETS_TABLE_URL = `${CATALOG_FEATURE_SERVER}/1`;
+const FLAGS_TABLE_URL = `${CATALOG_FEATURE_SERVER}/5`;
 
 export interface LiveTaggedDataset {
   datasetId: number;
@@ -50,6 +52,26 @@ const OUT_FIELDS = [
   'is_visible',
 ].join(',');
 
+async function fetchFlaggedDatasetIds(): Promise<Set<number>> {
+  const params = new URLSearchParams({
+    f: 'json',
+    where: '1=1',
+    outFields: 'dataset_id',
+    returnGeometry: 'false',
+  });
+  const response = await fetch(`${FLAGS_TABLE_URL}/query?${params.toString()}`);
+  if (!response.ok) throw new Error(`Flags table: HTTP ${response.status}`);
+  const json: { features?: { attributes: { dataset_id?: unknown } }[]; error?: { message?: string } } =
+    await response.json();
+  if (json.error) throw new Error(json.error.message ?? 'Unknown error');
+  const ids = new Set<number>();
+  for (const feature of json.features ?? []) {
+    const id = feature.attributes.dataset_id;
+    if (typeof id === 'number' && Number.isFinite(id)) ids.add(id);
+  }
+  return ids;
+}
+
 async function requestLiveTaggedDatasets(): Promise<LiveTaggedDataset[]> {
   const params = new URLSearchParams({
     f: 'json',
@@ -61,7 +83,13 @@ async function requestLiveTaggedDatasets(): Promise<LiveTaggedDataset[]> {
     resultRecordCount: '200',
   });
 
-  const response = await fetch(`${DATASETS_TABLE_URL}/query?${params.toString()}`);
+  const [response, flaggedIds] = await Promise.all([
+    fetch(`${DATASETS_TABLE_URL}/query?${params.toString()}`),
+    fetchFlaggedDatasetIds().catch((error) => {
+      console.warn('[MonitoringCatalog] Flags table (5) unavailable; using is_visible only.', error);
+      return new Set<number>();
+    }),
+  ]);
   if (!response.ok) {
     throw new Error(`Monitoring catalog query failed: HTTP ${response.status}`);
   }
@@ -76,6 +104,7 @@ async function requestLiveTaggedDatasets(): Promise<LiveTaggedDataset[]> {
   for (const feature of json.features ?? []) {
     const row = feature.attributes;
     if (row.is_visible === 0) continue;
+    if (row.id != null && flaggedIds.has(row.id)) continue;
 
     const servicePath = row.service_path?.trim();
     const liveTag = row.live_tag?.trim();
