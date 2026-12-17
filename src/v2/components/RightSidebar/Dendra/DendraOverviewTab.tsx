@@ -12,7 +12,7 @@ import { useTNCArcGIS } from '../../../context/TNCArcGISContext';
 import { buildServiceUrl, fetchServiceDescription } from '../../../services/tncArcgisService';
 import { SafeHtml } from '../../shared/SafeHtml';
 import { looksLikeHtml } from '../../../utils/safeHtml';
-import { formatCatalogSourcePath } from '../../../utils/catalogSourceLabel';
+import { formatCatalogSourcePath, isArcGISOnlineUrl } from '../../../utils/catalogSourceLabel';
 import { isDendraLatestCatalogLayer, resolveDendraServiceTitle } from '../../../utils/resolveDendraServiceTitle';
 import { resolveRendererBinding } from '../../../config/monitoringRenderers';
 import { publishMonitoringSensorFocus } from '../../../alerts/monitoringSensorIntent';
@@ -123,6 +123,8 @@ export function DendraOverviewTab({
   }, [tableTargetLayer?.catalogMeta]);
 
   const sourceLabel = formatCatalogSourcePath(serviceContextLayer ?? tableTargetLayer ?? activeCatalogLayer);
+  // Enterprise REST pages can't be iframed; only ArcGIS Online supports the overlay.
+  const allowSourceOverlay = useMemo(() => isArcGISOnlineUrl(sourceUrl), [sourceUrl]);
   const isTableOpen = isTableOverlayOpen && tableOverlayLayerId === tableTargetLayer?.id;
 
   const monitoringTarget = useMemo(() => {
@@ -189,7 +191,7 @@ export function DendraOverviewTab({
   };
 
   const handleOpenSourceOverlay = () => {
-    if (!sourceUrl) return;
+    if (!sourceUrl || !allowSourceOverlay) return;
     setSourceIframeStatus('loading');
     setIsSourceOverlayOpen(true);
   };
@@ -294,16 +296,21 @@ export function DendraOverviewTab({
             <MetaRow label="Update frequency" value="Continuous" />
           </dl>
 
-          <div id="dendra-overview-source-actions" className="mt-3 grid grid-cols-2 gap-2">
-            <button
-              id="dendra-overview-open-rest-overlay"
-              type="button"
-              onClick={handleOpenSourceOverlay}
-              disabled={!sourceUrl}
-              className="rounded-md border border-gray-300 bg-white px-2 py-2 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              View REST URL
-            </button>
+          <div
+            id="dendra-overview-source-actions"
+            className={`mt-3 grid gap-2 ${allowSourceOverlay ? 'grid-cols-2' : 'grid-cols-1'}`}
+          >
+            {allowSourceOverlay && (
+              <button
+                id="dendra-overview-open-rest-overlay"
+                type="button"
+                onClick={handleOpenSourceOverlay}
+                disabled={!sourceUrl}
+                className="rounded-md border border-gray-300 bg-white px-2 py-2 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                View REST URL
+              </button>
+            )}
             <a
               id="dendra-overview-open-rest-tab"
               href={sourceUrl || '#'}
@@ -352,7 +359,7 @@ export function DendraOverviewTab({
         </button>
       </div>
 
-      {isSourceOverlayOpen && sourceUrl && (
+      {isSourceOverlayOpen && sourceUrl && allowSourceOverlay && (
         <OverviewSourceOverlay
           sourceUrl={sourceUrl}
           sourceIframeStatus={sourceIframeStatus}
