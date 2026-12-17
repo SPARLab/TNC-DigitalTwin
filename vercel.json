@@ -1,3 +1,10 @@
 {
-  "rewrites": [{ "source": "/((?!api/).*)", "destination": "/index.html" }]
+  "rewrites": [
+    { "source": "/login", "destination": "/admin/index.html" },
+    { "source": "/login/", "destination": "/admin/index.html" },
+    { "source": "/admin", "destination": "/admin/index.html" },
+    { "source": "/admin/", "destination": "/admin/index.html" },
+    { "source": "/admin/((?!assets/).*)", "destination": "/admin/index.html" },
+    { "source": "/((?!api/|admin(?:/|$)|login(?:/|$)).*)", "destination": "/index.html" }
+  ]
 }

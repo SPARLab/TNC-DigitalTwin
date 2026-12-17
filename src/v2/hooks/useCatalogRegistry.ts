@@ -6,6 +6,8 @@
 //   Table 0: Categories (id, name, parent_id, display_order, icon)
 //   Table 1: Datasets  (id, service_name, display_title, server_base_url, …)
 //   Table 2: Dataset Categories (junction: dataset_id ↔ category_id)
+//   Table 3: Layers    (sublayer metadata cached per dataset)
+//   Table 5: Flags     (unresolved health/sharing flags; hides dataset without mutating is_visible)
 //
 // After fetching, the hook:
 //   1. Builds a hierarchical category tree (parents → subcategories)
@@ -74,6 +76,11 @@ interface RawServiceLayerRow {
   is_table: number | null;
   is_visible: number | null;
   display_order: number | null;
+}
+
+interface RawDatasetFlag {
+  id: number;
+  dataset_id: number;
 }
 
 interface ArcGISServiceLayer {
@@ -433,18 +440,32 @@ export function useCatalogRegistry(): CatalogRegistryState {
     const maxAttempts = 3;
 
     async function load() {
-        // Fetch all three tables in parallel
-        const [rawCats, rawDatasets, rawJunctions] = await Promise.all([
+        // Fetch catalog tables in parallel; Layers (3) and Flags (5) degrade gracefully.
+        const [rawCats, rawDatasets, rawJunctions, rawServiceLayers, rawFlags] = await Promise.all([
           queryTable<RawCategory>(0),
           queryTable<RawDataset>(1),
           queryTable<RawJunction>(2),
+          queryTable<RawServiceLayerRow>(3).catch((error) => {
+            console.warn('[CatalogRegistry] Layers table (3) unavailable; falling back to service metadata discovery only.', error);
+            return [] as RawServiceLayerRow[];
+          }),
+          queryTable<RawDatasetFlag>(5).catch((error) => {
+            console.warn('[CatalogRegistry] Flags table (5) unavailable; showing unflagged visibility only.', error);
+            return [] as RawDatasetFlag[];
+          }),
         ]);
-        const rawServiceLayers = await queryTable<RawServiceLayerRow>(3).catch((error) => {
-          console.warn('[CatalogRegistry] Layers table (3) unavailable; falling back to service metadata discovery only.', error);
-          return [] as RawServiceLayerRow[];
-        });
 
         if (cancelled) return;
+
+        // Unresolved flags hide datasets in the Twin without mutating is_visible.
+        const flaggedDatasetIds = new Set<number>();
+        for (const f of rawFlags) {
+          if (typeof f.dataset_id === 'number' && Number.isFinite(f.dataset_id)) {
+            flaggedDatasetIds.add(f.dataset_id);
+          }
+        }
+        const isDatasetVisible = (d: RawDataset): boolean =>
+          d.is_visible !== 0 && !flaggedDatasetIds.has(d.id);
 
         // ── Build junction lookup: categoryId → datasetIds ───────────────
         const catToDatasets = new Map<number, number[]>();
@@ -466,7 +487,7 @@ export function useCatalogRegistry(): CatalogRegistryState {
         // like Coastal_and_Marine usable without requiring immediate catalog backfill.
         // Also runs for catalog-tagged multi-layer sources (dendra_format, motus_format).
         const serviceDiscoveryCandidates = rawDatasets.filter((d) => {
-          if (d.is_visible === 0) return false;
+          if (!isDatasetVisible(d)) return false;
           const ds = detectDataSource(d);
           if (ds !== 'tnc-arcgis' && ds !== 'dendra' && ds !== 'motus') return false;
           if (d.has_feature_server !== 1) return false;
@@ -515,13 +536,13 @@ export function useCatalogRegistry(): CatalogRegistryState {
         const activeMeasureFieldsByServiceKey = new Map<string, Set<string> | null>();
         const measureFieldJobs: Array<{ serviceKey: string; dataset: RawDataset; layers: ArcGISServiceLayer[] }> = [];
         for (const d of rawDatasets) {
-          if (d.is_visible === 0) continue;
+          if (!isDatasetVisible(d)) continue;
           if (detectDataSource(d) !== 'dendra') continue;
           if (tagsFor(d).catalogTag !== CATALOG_FORMAT_TAGS.dendra) continue;
           const serviceKey = serviceKeyForDataset(d);
           if (!serviceKey || measureFieldsByServiceKey.has(serviceKey)) continue;
 
-          const grouped = (serviceGroups.get(serviceKey) ?? []).filter((row) => row.is_visible !== 0);
+          const grouped = (serviceGroups.get(serviceKey) ?? []).filter(isDatasetVisible);
           const fromCatalog = catalogLayersByDatasetId.get(d.id) ?? [];
           const fromDiscovery = discoveredLayersByServiceKey.get(serviceKey) ?? [];
           let layers = fromCatalog.length >= 2
@@ -591,7 +612,7 @@ export function useCatalogRegistry(): CatalogRegistryState {
           const layers: CatalogLayer[] = [];
           const visibleDatasets = datasetIds
             .map(dsId => datasetById.get(dsId))
-            .filter((d): d is RawDataset => !!d && d.is_visible !== 0);
+            .filter((d): d is RawDataset => !!d && isDatasetVisible(d));
           const seenServiceKeys = new Set<string>();
 
           for (const d of visibleDatasets) {
@@ -639,7 +660,7 @@ export function useCatalogRegistry(): CatalogRegistryState {
             seenServiceKeys.add(serviceKey);
 
             const serviceRows = (serviceGroups.get(serviceKey) ?? [])
-              .filter(row => row.is_visible !== 0 && detectDataSource(row) === ds)
+              .filter(row => isDatasetVisible(row) && detectDataSource(row) === ds)
               .sort((a, b) => a.display_order - b.display_order);
 
             if (serviceRows.length <= 1) {
