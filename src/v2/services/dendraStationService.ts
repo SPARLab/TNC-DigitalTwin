@@ -91,6 +91,7 @@ interface FeatureServerIndex {
   stationsLayerId: number;
   latestLayerId: number | null;
   dataTableId: number | null;
+  unitsTableId: number | null;
 }
 
 const serviceIndexCache = new Map<string, FeatureServerIndex>();
@@ -119,12 +120,18 @@ async function resolveServiceIndex(serviceUrl: string): Promise<FeatureServerInd
   const tables: Array<{ id: number; name?: string }> = json.tables ?? [];
   const locations = layers.find((layer) => /location|station/i.test(layer.name ?? ''));
   const latest = layers.find((layer) => /latest/i.test(layer.name ?? ''));
-  const dataTable = tables.find((table) => /data/i.test(table.name ?? '')) ?? tables[0];
+  const unitsTable = tables.find((table) => /unit/i.test(table.name ?? ''));
+  // Pick the time-series "Data" table, but never the Units lookup table.
+  const dataTable =
+    tables.find((table) => /data/i.test(table.name ?? '')) ??
+    tables.find((table) => table.id !== unitsTable?.id) ??
+    tables[0];
   const stationsLayerId = locations?.id ?? layers[0]?.id ?? 0;
   const index: FeatureServerIndex = {
     stationsLayerId,
     latestLayerId: latest?.id ?? null,
     dataTableId: dataTable?.id ?? null,
+    unitsTableId: unitsTable?.id ?? null,
   };
   serviceIndexCache.set(serviceUrl, index);
   console.log(
@@ -133,7 +140,9 @@ async function resolveServiceIndex(serviceUrl: string): Promise<FeatureServerInd
       `, latest=${index.latestLayerId ?? 'none'}` +
       (latest?.name ? ` ("${latest.name}")` : '') +
       `, data=${index.dataTableId ?? 'none'}` +
-      (dataTable?.name ? ` ("${dataTable.name}")` : ''),
+      (dataTable?.name ? ` ("${dataTable.name}")` : '') +
+      `, units=${index.unitsTableId ?? 'none'}` +
+      (unitsTable?.name ? ` ("${unitsTable.name}")` : ''),
   );
   return index;
 }
@@ -148,6 +157,10 @@ async function resolveLatestLayerId(serviceUrl: string): Promise<number | null> 
 
 async function resolveDataTableId(serviceUrl: string): Promise<number | null> {
   return (await resolveServiceIndex(serviceUrl)).dataTableId;
+}
+
+async function resolveUnitsTableId(serviceUrl: string): Promise<number | null> {
+  return (await resolveServiceIndex(serviceUrl)).unitsTableId;
 }
 
 /** Generic ArcGIS table/layer query */
@@ -376,28 +389,91 @@ async function discoverChartableValueFields(serviceUrl: string): Promise<string[
   return merged;
 }
 
-async function readStationUnit(
-  serviceUrl: string,
-  stationId: number,
-): Promise<string> {
-  const latestLayerId = await resolveLatestLayerId(serviceUrl);
-  if (latestLayerId == null) return '';
-  try {
-    const rows = await queryTable<Record<string, unknown>>(serviceUrl, latestLayerId, {
-      where: `station_id=${stationId}`,
-      returnGeometry: false,
-      resultRecordCount: 1,
-    });
-    const row = rows[0];
-    if (!row) return '';
-    return (
-      readNullableString(row.unit)
-      ?? readNullableString(row.unit_of_measure)
-      ?? ''
+const unitsMapCache = new Map<string, Promise<Map<string, string>>>();
+const aliasMapCache = new Map<string, Promise<Map<string, string>>>();
+
+/**
+ * Per-column units from the service's "Units" lookup table (published by the
+ * pipeline): `{ column_name → unit_display }`, keyed lowercase. This is the
+ * authoritative unit source now that the inline `*_units` columns are gone.
+ */
+export async function fetchServiceUnitsMap(serviceUrl: string): Promise<Map<string, string>> {
+  const cached = unitsMapCache.get(serviceUrl);
+  if (cached) return cached;
+  const promise = (async () => {
+    const map = new Map<string, string>();
+    const unitsTableId = await resolveUnitsTableId(serviceUrl);
+    if (unitsTableId == null) {
+      console.warn(`[Dendra] No Units table on ${serviceUrl}; units will fall back to field aliases`);
+      return map;
+    }
+    try {
+      const rows = await queryTable<Record<string, unknown>>(serviceUrl, unitsTableId, {
+        returnGeometry: false,
+      });
+      for (const row of rows) {
+        const col = readNullableString(row.column_name) ?? readNullableString(row.field);
+        const disp = readNullableString(row.unit_display) ?? readNullableString(row.unit);
+        if (col && disp) map.set(col.toLowerCase(), disp);
+      }
+      console.log(`[Dendra] Units table → ${map.size} column unit(s) for ${serviceUrl}`);
+    } catch (err) {
+      console.warn('[Dendra] Units table read failed:', err);
+    }
+    return map;
+  })();
+  unitsMapCache.set(serviceUrl, promise);
+  return promise;
+}
+
+/**
+ * Field aliases read from the Latest ∪ Data layer field metadata:
+ * `{ column_name → alias }` (e.g. `air_temp_avg → "Air Temp Avg (°C)"`).
+ * Confirms the service's baked-in aliases are being picked up.
+ */
+export async function fetchFieldAliasMap(serviceUrl: string): Promise<Map<string, string>> {
+  const cached = aliasMapCache.get(serviceUrl);
+  if (cached) return cached;
+  const promise = (async () => {
+    const map = new Map<string, string>();
+    const index = await resolveServiceIndex(serviceUrl);
+    const layerIds = [index.latestLayerId, index.dataTableId].filter(
+      (id): id is number => id != null,
     );
-  } catch {
-    return '';
+    for (const layerId of layerIds) {
+      try {
+        const metaRes = await fetch(`${serviceUrl}/${layerId}?f=json`);
+        if (!metaRes.ok) continue;
+        const meta = await metaRes.json();
+        const fields: Array<{ name?: string; alias?: string }> = meta.fields ?? [];
+        for (const field of fields) {
+          const name = (field.name ?? '').trim();
+          const alias = (field.alias ?? '').trim();
+          // Keep the first alias seen; skip aliases that just echo the column name.
+          if (name && alias && !map.has(name.toLowerCase())) {
+            map.set(name.toLowerCase(), alias);
+          }
+        }
+      } catch {
+        // non-fatal; aliases are a presentation nicety
+      }
+    }
+    return map;
+  })();
+  aliasMapCache.set(serviceUrl, promise);
+  return promise;
+}
+
+/** Split a field alias like `"Air Temp Avg (°C)"` into `{ label, unit }`. */
+export function parseFieldAlias(
+  alias: string | null | undefined,
+): { label: string | null; unit: string | null } {
+  if (!alias) return { label: null, unit: null };
+  const match = alias.match(/^(.*?)\s*\(([^()]*)\)\s*$/);
+  if (match) {
+    return { label: match[1]!.trim() || null, unit: match[2]!.trim() || null };
   }
+  return { label: alias.trim() || null, unit: null };
 }
 
 /** Snake_case key comparable to Latest layer value columns. */
@@ -529,11 +605,14 @@ export async function fetchDatastreamTypeCatalog(
   if (fieldKeys.length === 0) return [];
 
   const dataTableId = await resolveDataTableId(serviceUrl);
+  const aliasMap = await fetchFieldAliasMap(serviceUrl);
   const sampleStationId = sampleStationIds.find((id) => Number.isFinite(id));
 
   const types: DendraDatastreamType[] = [];
   for (const fieldKey of fieldKeys) {
-    let frequencyLabel = inferFrequencyFromText(fieldKey, prettifyLatestField(fieldKey));
+    const aliasLabel = parseFieldAlias(aliasMap.get(fieldKey.toLowerCase())).label;
+    const label = aliasLabel ?? prettifyLatestField(fieldKey);
+    let frequencyLabel = inferFrequencyFromText(fieldKey, label);
     if (!frequencyLabel && dataTableId != null) {
       frequencyLabel = await estimateFrequencyFromDataColumn(
         serviceUrl,
@@ -544,7 +623,7 @@ export async function fetchDatastreamTypeCatalog(
     }
     types.push({
       fieldKey,
-      label: prettifyLatestField(fieldKey),
+      label,
       frequencyLabel,
     });
   }
@@ -576,23 +655,34 @@ export async function fetchSummariesForStation(
 
   if (fieldKeys.length === 0) return [];
 
-  const unit = await readStationUnit(serviceUrl, stationId);
+  // Units come from the published Units lookup table (authoritative); the field
+  // alias supplies the human label and a unit fallback if the table is missing.
+  const [unitsMap, aliasMap] = await Promise.all([
+    fetchServiceUnitsMap(serviceUrl),
+    fetchFieldAliasMap(serviceUrl),
+  ]);
 
-  return fieldKeys.map((fieldKey) => ({
-    datastream_id: stableFieldId(fieldKey),
-    dendra_ds_id: fieldKey,
-    datastream_name: prettifyLatestField(fieldKey),
-    variable: fieldKey,
-    unit,
-    station_id: stationId,
-    station_name: '',
-    total_records: 0,
-    first_reading_time: null,
-    last_reading_time: null,
-    min_value: null,
-    max_value: null,
-    avg_value: null,
-  }));
+  return fieldKeys.map((fieldKey) => {
+    const key = fieldKey.toLowerCase();
+    const parsedAlias = parseFieldAlias(aliasMap.get(key));
+    const unit = unitsMap.get(key) ?? parsedAlias.unit ?? '';
+    const label = parsedAlias.label ?? prettifyLatestField(fieldKey);
+    return {
+      datastream_id: stableFieldId(fieldKey),
+      dendra_ds_id: fieldKey,
+      datastream_name: label,
+      variable: fieldKey,
+      unit,
+      station_id: stationId,
+      station_name: '',
+      total_records: 0,
+      first_reading_time: null,
+      last_reading_time: null,
+      min_value: null,
+      max_value: null,
+      avg_value: null,
+    };
+  });
 }
 
 /** Return value from fetchTimeSeries — includes which datastream was resolved */

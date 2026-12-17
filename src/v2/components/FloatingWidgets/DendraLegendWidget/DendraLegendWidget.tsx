@@ -3,7 +3,7 @@
 // Latest value badges (monitoring-style ramp when a renderer binding exists).
 // ============================================================================
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useLayers } from '../../../context/LayerContext';
 import { useCatalog } from '../../../context/CatalogContext';
@@ -17,7 +17,11 @@ import { getConcreteActiveLayerId } from '../../Map/mapLayers/internal/mapLayerS
 import { resolveRendererBinding } from '../../../config/monitoringRenderers';
 import { SENSOR_VARIABLES, type SensorVariableId } from '../../../services/sensorService';
 import { rampToCssGradient, WIND_RAMP, type ColorRamp } from '../../Monitoring/internal/colorRamps';
-import { prettifyLatestField } from '../../../services/dendraStationService';
+import {
+  prettifyLatestField,
+  buildServiceUrl,
+  fetchServiceUnitsMap,
+} from '../../../services/dendraStationService';
 import { DraggableWidget } from '../shared/DraggableWidget';
 import { LegendCloseButton } from '../shared/LegendCloseButton';
 
@@ -103,6 +107,28 @@ export function DendraLegendWidget() {
     return { kind: 'generic' as const, unit: binding.unit, ramp: null as ColorRamp | null, label: measureLabel ?? 'Latest reading' };
   }, [catalogLayer, isLatest, measureLabel]);
 
+  // Generic (non-monitoring) measures have no hardcoded unit; resolve it from
+  // the published Units table so the legend shows e.g. "dS/m" instead of "…".
+  const [resolvedUnit, setResolvedUnit] = useState('');
+  useEffect(() => {
+    setResolvedUnit('');
+    const meta = catalogLayer?.catalogMeta;
+    const valueField = meta?.valueField?.trim();
+    if (!isLatest || !meta?.serverBaseUrl || !meta.servicePath || !valueField) return;
+    let cancelled = false;
+    const serviceUrl = buildServiceUrl(meta.serverBaseUrl, meta.servicePath);
+    void fetchServiceUnitsMap(serviceUrl)
+      .then((map) => {
+        if (!cancelled) setResolvedUnit(map.get(valueField.toLowerCase()) ?? '');
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [catalogLayer, isLatest]);
+
+  const legendUnit = latestLegend?.unit || resolvedUnit;
+
   if (!activeLayer || activeLayer.dataSource !== 'dendra' || !catalogLayer) return null;
 
   const toggleExpanded = () => setIsExpanded((previous) => !previous);
@@ -176,7 +202,7 @@ export function DendraLegendWidget() {
           {isLatest && !isInactiveMeasure && latestLegend && (
             <>
               <div id="dendra-legend-item-badge" className="flex items-center gap-2">
-                <SwatchBadge id="dendra-legend-swatch-badge" label={latestLegend.unit || '…'} />
+                <SwatchBadge id="dendra-legend-swatch-badge" label={legendUnit || '…'} />
                 <span>{latestLegend.label} — current reading</span>
               </div>
 
@@ -193,7 +219,7 @@ export function DendraLegendWidget() {
                   />
                   <p className="text-[11px] leading-relaxed text-gray-500">
                     Badge color follows the same ramp as Live Monitoring
-                    {latestLegend.unit ? ` (${latestLegend.unit})` : ''}.
+                    {legendUnit ? ` (${legendUnit})` : ''}.
                   </p>
                 </div>
               )}
