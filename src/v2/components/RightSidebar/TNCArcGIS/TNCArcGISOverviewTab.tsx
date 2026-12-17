@@ -3,7 +3,7 @@ import { useCatalog } from '../../../context/CatalogContext';
 import { useLayers } from '../../../context/LayerContext';
 import { buildServiceUrl, fetchServiceDescription } from '../../../services/tncArcgisService';
 import type { CatalogLayer } from '../../../types';
-import { formatCatalogSourcePath } from '../../../utils/catalogSourceLabel';
+import { formatCatalogSourcePath, isArcGISOnlineUrl } from '../../../utils/catalogSourceLabel';
 import {
   OverviewContextCard,
   OverviewDescriptionSection,
@@ -114,6 +114,9 @@ export function TNCArcGISOverviewTab({
       return '';
     }
   }, [targetLayer?.catalogMeta]);
+  // The in-app REST overlay iframes the service page, which Enterprise servers
+  // block. Only offer it for ArcGIS Online sources; Enterprise uses New Tab.
+  const allowSourceOverlay = useMemo(() => isArcGISOnlineUrl(sourceUrl), [sourceUrl]);
   const renderStatusLabel = getRenderStatusLabel(loading, isLayerRendering, renderPhase, layerKind);
 
   useEffect(() => {
@@ -173,7 +176,7 @@ export function TNCArcGISOverviewTab({
     onBrowseClick();
   };
   const handleOpenSourceOverlay = () => {
-    if (!sourceUrl) return;
+    if (!sourceUrl || !allowSourceOverlay) return;
     setSourceIframeStatus('loading');
     setIsSourceOverlayOpen(true);
   };
@@ -218,6 +221,7 @@ export function TNCArcGISOverviewTab({
           sourceLabel={sourceLabel}
           renderStatusLabel={renderStatusLabel}
           sourceUrl={sourceUrl}
+          allowOverlay={allowSourceOverlay}
           onOpenOverlay={handleOpenSourceOverlay}
         />
 
@@ -241,7 +245,7 @@ export function TNCArcGISOverviewTab({
         />
       </div>
 
-      {isSourceOverlayOpen && sourceUrl && (
+      {isSourceOverlayOpen && sourceUrl && allowSourceOverlay && (
         <OverviewSourceOverlay
           sourceUrl={sourceUrl}
           sourceIframeStatus={sourceIframeStatus}

@@ -47,6 +47,22 @@ function hostnameFromCatalogBase(serverBaseUrl: string): string | null {
 }
 
 /**
+ * True when a service/source URL is served from ArcGIS Online (host ends in
+ * `.arcgis.com`). Self-hosted ArcGIS Enterprise servers (e.g.
+ * dangermondpreserve-spatial.com/server) return false — their REST pages block
+ * iframing, so the in-app "View REST URL" overlay should be disabled for them.
+ */
+export function isArcGISOnlineUrl(url: string | null | undefined): boolean {
+  if (!url?.trim()) return false;
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === 'arcgis.com' || host.endsWith('.arcgis.com');
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Short attribution for the right-sidebar header ("Source: via …").
  * Uses the catalog dataset's server_base_url when present.
  */

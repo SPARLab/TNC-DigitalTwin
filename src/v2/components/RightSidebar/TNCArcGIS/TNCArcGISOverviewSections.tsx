@@ -32,6 +32,8 @@ interface OverviewMetadataSectionProps {
   sourceLabel: string;
   renderStatusLabel: string;
   sourceUrl: string;
+  /** Whether the in-app REST overlay is supported (ArcGIS Online only). */
+  allowOverlay: boolean;
   onOpenOverlay: () => void;
 }
 
@@ -257,6 +259,7 @@ export function OverviewMetadataSection({
   sourceLabel,
   renderStatusLabel,
   sourceUrl,
+  allowOverlay,
   onOpenOverlay,
 }: OverviewMetadataSectionProps) {
   return (
@@ -276,16 +279,21 @@ export function OverviewMetadataSection({
         </dd>
       </dl>
 
-      <div id="tnc-arcgis-overview-source-actions" className="mt-3 grid grid-cols-2 gap-2">
-        <button
-          id="tnc-arcgis-overview-open-overlay-button"
-          type="button"
-          onClick={onOpenOverlay}
-          disabled={!sourceUrl}
-          className="rounded-md border border-gray-300 bg-white px-2 py-2 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          Open Overlay
-        </button>
+      <div
+        id="tnc-arcgis-overview-source-actions"
+        className={`mt-3 grid gap-2 ${allowOverlay ? 'grid-cols-2' : 'grid-cols-1'}`}
+      >
+        {allowOverlay && (
+          <button
+            id="tnc-arcgis-overview-open-overlay-button"
+            type="button"
+            onClick={onOpenOverlay}
+            disabled={!sourceUrl}
+            className="rounded-md border border-gray-300 bg-white px-2 py-2 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Open Overlay
+          </button>
+        )}
         <a
           id="tnc-arcgis-overview-open-new-tab-link"
           href={sourceUrl || '#'}
