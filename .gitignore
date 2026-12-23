@@ -52,6 +52,3 @@ twin_models/
 
 # Standalone Experience builds (npm run build:standalone-experiences)
 /public/standalone-experiences/
-
-# Admin dashboard build (npm run build:admin; rebuilt by Vercel on every deploy)
-/public/admin/
