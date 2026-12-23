@@ -3,6 +3,7 @@ import { fetchArcGisJson, isObject } from './tncArcgis/client';
 import { normalizeArcGisDescription, prepareArcGisHtml } from './tncArcgis/normalizers';
 import { runWithFeatureLayerFallback } from './tncArcgis/queries';
 import { fetchMosaicVariableRange } from './mosaicVariableRange';
+import { fetchServiceItemRenderer } from './serviceItemRenderer';
 
 export interface LayerSchema {
   fields: Array<Record<string, unknown>>;
@@ -512,6 +513,31 @@ export async function fetchLayerLegend(
     });
   }
 
+  // Strategy 0: Non-mosaic ImageServer — prefer the portal-item drawingInfo
+  // renderer so the legend matches the symbology set in the management app
+  // (and applied to the map by applyServiceItemRenderer). Falls through to the
+  // service /legend endpoint when the item has no custom renderer.
+  if (meta.hasImageServer) {
+    try {
+      const imageServerUrl = serviceRootUrl.replace(/\/+$/, '');
+      const itemRenderer = await fetchServiceItemRenderer(imageServerUrl);
+      if (itemRenderer) {
+        // Use the short service name from the URL (…/<ServiceName>/ImageServer),
+        // NOT meta.description, which can be a long paragraph.
+        const serviceName = imageServerUrl.split('/').slice(-2, -1)[0] || 'Layer';
+        const itemLegend = buildLegendFromItemRenderer(
+          itemRenderer,
+          targetLayerId,
+          serviceName.replace(/_/g, ' '),
+          imageServerUrl,
+        );
+        if (itemLegend && itemLegend.items.length > 0) return itemLegend;
+      }
+    } catch {
+      // Fall through to the standard strategies.
+    }
+  }
+
   // Strategy 1: Try /legend endpoint at the service root.
   // Tiled ImageServers (TilesOnly) often return Invalid URL here — fall through.
   try {
@@ -553,6 +579,127 @@ function formatRampNumber(value: number): string {
   const abs = Math.abs(value);
   if (abs !== 0 && (abs < 0.01 || abs >= 1000)) return value.toExponential(2);
   return value.toLocaleString(undefined, { maximumFractionDigits: 3 });
+}
+
+/** Ordered RGBA stops from a Web-Map colorRamp (algorithmic or multipart). */
+function extractRampStops(colorRamp: unknown): number[][] {
+  if (!isObject(colorRamp)) return [];
+  if (colorRamp.type === 'algorithmic') {
+    return [colorRamp.fromColor, colorRamp.toColor].filter(
+      (c): c is number[] => Array.isArray(c),
+    );
+  }
+  if (colorRamp.type === 'multipart' && Array.isArray(colorRamp.colorRamps)) {
+    const ramps = colorRamp.colorRamps.filter(isObject);
+    const stops: number[][] = [];
+    if (ramps.length && Array.isArray(ramps[0].fromColor)) stops.push(ramps[0].fromColor as number[]);
+    for (const seg of ramps) if (Array.isArray(seg.toColor)) stops.push(seg.toColor as number[]);
+    return stops;
+  }
+  return [];
+}
+
+function rampCssFromStops(stops: number[][]): string | undefined {
+  if (stops.length < 2) return undefined;
+  const parts = stops.map((c, i) => {
+    const pct = Math.round((i / (stops.length - 1)) * 100);
+    return `${toCssRgba(c) ?? 'rgba(0,0,0,1)'} ${pct}%`;
+  });
+  return `linear-gradient(to right, ${parts.join(', ')})`;
+}
+
+function stretchRangeFromRenderer(r: Record<string, unknown>): { min: number; max: number } | undefined {
+  const stats = (Array.isArray(r.statistics) ? r.statistics[0] : undefined)
+    ?? (Array.isArray(r.customStatistics) ? r.customStatistics[0] : undefined);
+  if (Array.isArray(stats) && typeof stats[0] === 'number' && typeof stats[1] === 'number' && stats[1] > stats[0]) {
+    return { min: stats[0], max: stats[1] };
+  }
+  if (typeof r.min === 'number' && typeof r.max === 'number' && r.max > r.min) {
+    return { min: r.min, max: r.max };
+  }
+  return undefined;
+}
+
+/**
+ * Build a legend from a service's portal-item drawingInfo renderer so the legend
+ * matches what the map draws (set via the management app's Symbology editor).
+ * Supports rasterStretch (continuous ramp), classBreaks, and uniqueValue.
+ */
+function buildLegendFromItemRenderer(
+  renderer: Record<string, unknown>,
+  layerId: number,
+  layerName: string,
+  layerBaseUrl: string,
+): ArcGISLayerLegend | null {
+  const type = typeof renderer.type === 'string' ? renderer.type : '';
+
+  if (type === 'rasterStretch' || type === 'raster-stretch') {
+    const stops = extractRampStops(renderer.colorRamp);
+    const gradientCss = rampCssFromStops(stops);
+    const range = stretchRangeFromRenderer(renderer);
+    if (!gradientCss || !range) return null;
+    return {
+      layerId,
+      layerName,
+      rendererType: 'continuous',
+      rampTitle: layerName,
+      gradientCss,
+      rampLowLabel: formatRampNumber(range.min),
+      rampHighLabel: formatRampNumber(range.max),
+      items: [{
+        label: layerName,
+        minValue: range.min,
+        maxValue: range.max,
+        swatchColor: toCssRgba(stops[Math.floor(stops.length / 2)]),
+      }],
+    };
+  }
+
+  if (type === 'classBreaks' || type === 'class-breaks') {
+    const infos = Array.isArray(renderer.classBreakInfos) ? renderer.classBreakInfos : [];
+    const items: ArcGISLegendItem[] = infos
+      .map((info): ArcGISLegendItem | null => {
+        if (!isObject(info)) return null;
+        const label = typeof info.label === 'string' ? info.label.trim() : '';
+        const visual = deriveSymbolLegendVisual(info.symbol);
+        return {
+          label: label || 'Class',
+          minValue: typeof info.classMinValue === 'number' ? info.classMinValue : undefined,
+          maxValue: typeof info.classMaxValue === 'number' ? info.classMaxValue : undefined,
+          ...visual,
+        };
+      })
+      .filter((item): item is ArcGISLegendItem => !!item);
+    if (items.length === 0) return null;
+    return { layerId, layerName, rendererType: 'classBreaks', items };
+  }
+
+  if (type === 'uniqueValue' || type === 'unique-value') {
+    const infos = Array.isArray(renderer.uniqueValueInfos) ? renderer.uniqueValueInfos : [];
+    const filterField = typeof renderer.field1 === 'string' && renderer.field1.trim()
+      ? renderer.field1
+      : (typeof renderer.field === 'string' && renderer.field.trim() ? renderer.field : undefined);
+    const items: ArcGISLegendItem[] = infos
+      .map((entry): ArcGISLegendItem | null => {
+        if (!isObject(entry)) return null;
+        const label = typeof entry.label === 'string' ? entry.label.trim() : '';
+        const value = typeof entry.value === 'string' || typeof entry.value === 'number'
+          ? entry.value
+          : undefined;
+        const visual = deriveSymbolLegendVisual(entry.symbol);
+        return {
+          label: label || (value !== undefined ? String(value) : 'Legend item'),
+          value,
+          ...visual,
+          imageUrl: resolveArcGisAssetUrl(visual.imageUrl, layerBaseUrl),
+        };
+      })
+      .filter((item): item is ArcGISLegendItem => !!item);
+    if (items.length === 0) return null;
+    return { layerId, layerName, rendererType: 'uniqueValue', filterField, items };
+  }
+
+  return null;
 }
 
 function buildContinuousRampLegend(options: {

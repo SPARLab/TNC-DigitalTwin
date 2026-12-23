@@ -3,6 +3,10 @@ import FeatureLayer from '@arcgis/core/layers/FeatureLayer';
 import ImageryLayer from '@arcgis/core/layers/ImageryLayer';
 import ImageryTileLayer from '@arcgis/core/layers/ImageryTileLayer';
 import MapImageLayer from '@arcgis/core/layers/MapImageLayer';
+import RasterStretchRenderer from '@arcgis/core/renderers/RasterStretchRenderer';
+import ClassBreaksRenderer from '@arcgis/core/renderers/ClassBreaksRenderer';
+import UniqueValueRenderer from '@arcgis/core/renderers/UniqueValueRenderer';
+import RasterColormapRenderer from '@arcgis/core/renderers/RasterColormapRenderer';
 import type { CatalogLayer } from '../../../types';
 import { buildServiceRootUrl, buildServiceUrl } from '../../../services/tncArcgisService';
 import { createNhdPlusFlowlineRenderer, isNhdPlusFlowlinesLayer } from './nhdPlusFlowlinesStyle';
@@ -13,6 +17,7 @@ import { buildViridisStretchRenderer } from '../../../utils/imagerySliceUtils';
 import { isMosaicVariableLayer } from '../../../utils/mosaicCatalogExpand';
 import { mosaicRuleForTag } from '../../../services/mosaicSelection';
 import { fetchMosaicVariableRange } from '../../../services/mosaicVariableRange';
+import { fetchServiceItemRenderer } from '../../../services/serviceItemRenderer';
 
 function sanitizeArcGisBaseUrl(serverBaseUrl: string): string {
   const trimmed = serverBaseUrl.trim().replace(/\/+$/, '');
@@ -158,6 +163,78 @@ function createMosaicVariableLayer(options: {
   return layer;
 }
 
+/**
+ * Rehydrate a drawingInfo renderer JSON into the matching ArcGIS renderer.
+ * Returns null for unknown/unsupported renderer types (keep service default).
+ */
+function rendererFromJson(json: Record<string, unknown>): ImageryLayer['renderer'] | null {
+  const type = typeof json.type === 'string' ? json.type : '';
+  try {
+    switch (type) {
+      case 'rasterStretch':
+      case 'raster-stretch':
+        return RasterStretchRenderer.fromJSON(json);
+      case 'classBreaks':
+      case 'class-breaks':
+        return ClassBreaksRenderer.fromJSON(json);
+      case 'uniqueValue':
+      case 'unique-value':
+        return UniqueValueRenderer.fromJSON(json);
+      case 'rasterColormap':
+      case 'raster-colormap':
+        return RasterColormapRenderer.fromJSON(json);
+      default:
+        return null;
+    }
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A fully-transparent stretch renderer. Assigned at construction so the layer
+ * draws nothing (instead of flashing the service-default symbology) until the
+ * portal-item renderer is fetched and applied. Unlike opacity — which
+ * `useMapLayerMembershipSync` sets after construction — the renderer is ours to
+ * own, so there's no race.
+ */
+function transparentPlaceholderRenderer(): ImageryLayer['renderer'] {
+  return RasterStretchRenderer.fromJSON({
+    type: 'rasterStretch',
+    stretchType: 'minMax',
+    statistics: [[0, 1, 0.5, 0.25]],
+    colorRamp: {
+      type: 'algorithmic',
+      algorithm: 'esriHSVAlgorithm',
+      fromColor: [0, 0, 0, 0],
+      toColor: [0, 0, 0, 0],
+    },
+  });
+}
+
+/**
+ * Apply the service's saved default renderer (from the portal item drawingInfo)
+ * to a URL-based ImageryLayer, which otherwise ignores it. The layer starts with
+ * a transparent placeholder renderer; this swaps in the real one once fetched.
+ * If the service has no portal renderer, the placeholder is cleared so the
+ * service default draws. Best-effort — any failure clears to the default.
+ */
+function applyServiceItemRenderer(layer: ImageryLayer, imageServerUrl: string): void {
+  void fetchServiceItemRenderer(imageServerUrl)
+    .then((rendererJson) => {
+      if (layer.destroyed) return;
+      const renderer = rendererJson ? rendererFromJson(rendererJson) : null;
+      // Real renderer when we have one; otherwise clear the placeholder so the
+      // service default renders.
+      layer.renderer = renderer ?? (null as unknown as ImageryLayer['renderer']);
+    })
+    .catch(() => {
+      if (!layer.destroyed) {
+        layer.renderer = null as unknown as ImageryLayer['renderer'];
+      }
+    });
+}
+
 /** Build a map-ready ArcGIS layer for TNC catalog layers. */
 export function createTNCArcGISLayer(options: {
   id: string;
@@ -272,14 +349,21 @@ export function createTNCArcGISLayer(options: {
       });
     }
     const isRasterStack = meta.catalogTag === 'imagery_mosaic';
-    return new ImageryLayer({
+    const imageryLayer = new ImageryLayer({
       id,
       url,
       visible,
+      // Start transparent so the service default never flashes before the
+      // portal-item renderer is applied (see applyServiceItemRenderer).
+      renderer: transparentPlaceholderRenderer(),
       // Multiband raster stacks are coarse grids. Bilinear resampling blurs
       // cell boundaries when the map zooms past the native resolution.
       ...(isRasterStack ? { interpolation: 'nearest' as const } : {}),
     });
+    // Honor the default symbology saved on the portal item (set via the
+    // management app's Symbology editor); falls back to the service default.
+    applyServiceItemRenderer(imageryLayer, url);
+    return imageryLayer;
   }
 
   return null;
