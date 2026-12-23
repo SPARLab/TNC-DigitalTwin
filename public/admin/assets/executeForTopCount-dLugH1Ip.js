@@ -1,0 +1,1 @@
+import{ge as m}from"./index-CTQOMyYq.js";import{c as n}from"./queryTopFeatures-ChhiK_9B.js";import c from"./TopFeaturesQuery-BuqOxsZN.js";async function i(o,t,r){const a=m(o);return(await n(a,c.from(t),{...r})).data.count}export{i as executeForTopCount};

@@ -51,6 +51,8 @@ interface TNCArcGISLegendBodyProps {
   maxHeightClass?: string;
   /** Smaller swatches, text and spacing, for use inside a list row. */
   compact?: boolean;
+  /** Hide the continuous ramp title when it matches this (avoids duplicating the layer name). */
+  hideRampTitleIfMatches?: string;
 }
 
 export function TNCArcGISLegendBody({
@@ -63,6 +65,7 @@ export function TNCArcGISLegendBody({
   wrapLabels = false,
   maxHeightClass = 'max-h-[26rem]',
   compact = false,
+  hideRampTitleIfMatches,
 }: TNCArcGISLegendBodyProps) {
   if (legendError) {
     return (
@@ -75,7 +78,15 @@ export function TNCArcGISLegendBody({
   if (legendData?.rendererType === 'continuous' && legendData.gradientCss) {
     return (
       <div id={`${idPrefix}-ramp`} className="px-1 py-1 space-y-2">
-        <p className="text-[11px] text-gray-500">{legendData.rampTitle ?? 'Value'}</p>
+        {(() => {
+          const rampTitle = legendData.rampTitle ?? 'Value';
+          const norm = (s: string) => s.trim().toLowerCase();
+          const hide = hideRampTitleIfMatches
+            && norm(hideRampTitleIfMatches) === norm(rampTitle);
+          return hide ? null : (
+            <p className="text-[11px] text-gray-500">{rampTitle}</p>
+          );
+        })()}
         <div
           id={`${idPrefix}-gradient`}
           className="h-3 w-full rounded-full border border-gray-200"

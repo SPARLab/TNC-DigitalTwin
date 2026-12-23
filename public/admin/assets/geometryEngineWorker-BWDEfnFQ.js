@@ -1,0 +1,1 @@
+import{O as t}from"./geometryEngineJSON-quqBoffQ.js";import"./geometryEngineBase-DSI0-C98.js";import"./index-CTQOMyYq.js";function i(r){return(0,t[r.operation])(...r.parameters)}export{i as executeGEOperation};

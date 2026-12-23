@@ -176,6 +176,7 @@ export function TNCArcGISLegendWidget() {
             idPrefix="tnc-arcgis-legend-widget"
             legendData={legendData}
             legendError={legendError}
+            hideRampTitleIfMatches={targetLayer.name}
             canFilter={canFilterByLegend}
             selectedValues={selectedLegendValues}
             onToggleValue={toggleLegendValue}
