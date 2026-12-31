@@ -11,6 +11,25 @@
 // service Data table (wide columns keyed by those same field names).
 // ============================================================================
 
+import { formatPreserveDate, preserveDayStartUtcMs } from '../utils/dendraPreserveCalendar';
+import {
+  DEFAULT_INITIAL_RENDER_DAYS,
+  buildTimeSeriesWhere,
+  planTimeSeriesWindowsFromExtent,
+  type DendraTimeSeriesQueryOptions,
+  type ProgressiveTimeSeriesPlan,
+  type TimeSeriesDateWindow,
+  type TimeSeriesExtent,
+} from './dendraTimeSeriesQuery';
+
+export type {
+  DendraTimeSeriesQueryOptions,
+  ProgressiveTimeSeriesPlan,
+  TimeSeriesDateWindow,
+  TimeSeriesExtent,
+};
+export { buildTimeSeriesWhere, planTimeSeriesWindowsFromExtent };
+
 // ── Types (matching the new per-type service schema) ─────────────────────────
 
 export interface DendraStation {
@@ -691,58 +710,6 @@ export interface TimeSeriesResult {
   datastreamName: string;
 }
 
-export interface DendraTimeSeriesQueryOptions {
-  startDate?: string;
-  endDate?: string;
-}
-
-export interface TimeSeriesDateWindow {
-  startDate: string;
-  endDate: string;
-}
-
-export interface TimeSeriesExtent {
-  minTs: number;
-  maxTs: number;
-}
-
-/** Progressive load plan: recent window first, then one older backfill fetch. */
-export interface ProgressiveTimeSeriesPlan {
-  window: TimeSeriesDateWindow | null;
-  initial: TimeSeriesDateWindow | null;
-  backfill: TimeSeriesDateWindow | null;
-}
-
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
-const DEFAULT_INITIAL_RENDER_DAYS = 30;
-
-function parseDateUtc(date: string): number | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
-  return Date.parse(`${date}T00:00:00.000Z`);
-}
-
-function toDateUtc(epochMs: number): string {
-  return new Date(epochMs).toISOString().slice(0, 10);
-}
-
-function toArcGisDateLiteral(date: string, useDayEnd: boolean): string | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
-  return `${date} ${useDayEnd ? '23:59:59' : '00:00:00'}`;
-}
-
-function buildTimeSeriesWhere(
-  stationId: number,
-  field: string,
-  options?: DendraTimeSeriesQueryOptions,
-): string {
-  const whereParts = [`station_id=${stationId}`, `${field} IS NOT NULL`];
-  const startLiteral = options?.startDate ? toArcGisDateLiteral(options.startDate, false) : null;
-  const endLiteral = options?.endDate ? toArcGisDateLiteral(options.endDate, true) : null;
-  if (startLiteral) whereParts.push(`timestamp_utc >= DATE '${startLiteral}'`);
-  if (endLiteral) whereParts.push(`timestamp_utc <= DATE '${endLiteral}'`);
-  return whereParts.join(' AND ');
-}
-
 /**
  * Cheap min/max timestamp probe for a station + measure column.
  * Used to clamp long requested ranges onto years that actually have data.
@@ -794,41 +761,14 @@ export async function planProgressiveTimeSeries(
   requested: TimeSeriesDateWindow,
   initialDays = DEFAULT_INITIAL_RENDER_DAYS,
 ): Promise<ProgressiveTimeSeriesPlan> {
-  const empty: ProgressiveTimeSeriesPlan = { window: null, initial: null, backfill: null };
-  const userStart = parseDateUtc(requested.startDate);
-  const userEnd = parseDateUtc(requested.endDate);
-  if (userStart == null || userEnd == null || userEnd < userStart) return empty;
+  const userStart = preserveDayStartUtcMs(requested.startDate);
+  const userEnd = preserveDayStartUtcMs(requested.endDate);
+  if (userStart == null || userEnd == null || userEnd < userStart) {
+    return { window: null, initial: null, backfill: null };
+  }
 
   const extent = await fetchTimeSeriesExtent(serviceUrl, stationId, valueField, requested);
-  if (!extent) return empty;
-
-  const extentStart = toDateUtc(extent.minTs);
-  const extentEnd = toDateUtc(extent.maxTs);
-  const startDate = requested.startDate > extentStart ? requested.startDate : extentStart;
-  const endDate = requested.endDate < extentEnd ? requested.endDate : extentEnd;
-  if (startDate > endDate) return empty;
-
-  const startMs = parseDateUtc(startDate);
-  const endMs = parseDateUtc(endDate);
-  if (startMs == null || endMs == null) return empty;
-
-  const initialStartMs = Math.max(startMs, endMs - (initialDays - 1) * MS_PER_DAY);
-  const initial: TimeSeriesDateWindow = {
-    startDate: toDateUtc(initialStartMs),
-    endDate,
-  };
-  const backfill: TimeSeriesDateWindow | null = initialStartMs > startMs
-    ? {
-      startDate,
-      endDate: toDateUtc(initialStartMs - MS_PER_DAY),
-    }
-    : null;
-
-  return {
-    window: { startDate, endDate },
-    initial,
-    backfill,
-  };
+  return planTimeSeriesWindowsFromExtent(requested, extent, initialDays);
 }
 
 /**
@@ -947,14 +887,10 @@ export function formatStationDisplayName(stationName: string | null | undefined)
   return withoutPrefix.replace(/_/g, ' ').replace(/\s+/g, ' ').trim() || 'Unknown';
 }
 
-/** Format an epoch timestamp to a readable date string */
+/** Format an epoch timestamp to a readable preserve-calendar date string */
 export function formatTimestamp(epochMs: number | null): string {
   if (!epochMs) return '—';
-  return new Date(epochMs).toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
+  return formatPreserveDate(epochMs);
 }
 
 /** Format a number with appropriate precision. Handles string values from ArcGIS JSON. */

@@ -12,6 +12,7 @@ import { useDendra } from '../../../context/DendraContext';
 import { useLayers } from '../../../context/LayerContext';
 import { createDefaultDendraViewFilters } from '../../../context/utils/layerFilterDefaults';
 import { START_AFTER_END_MESSAGE, isStartAfterEnd } from '../../../utils/dendraDateGuards';
+import { preserveYmd } from '../../../utils/dendraPreserveCalendar';
 import { useStationDetailState } from './useStationDetailState';
 import { StationCrossStationToolsSection } from './StationCrossStationToolsSection';
 import { StationHeaderCard } from './StationHeaderCard';
@@ -135,10 +136,10 @@ export function StationDetailView({
   const chartMatchesSelectedDatastream = Boolean(selectedChartPanel);
 
   const chartMinDate = selectedSummary?.first_reading_time
-    ? new Date(selectedSummary.first_reading_time).toISOString().slice(0, 10)
+    ? preserveYmd(selectedSummary.first_reading_time)
     : undefined;
   const chartMaxDate = selectedSummary?.last_reading_time
-    ? new Date(selectedSummary.last_reading_time).toISOString().slice(0, 10)
+    ? preserveYmd(selectedSummary.last_reading_time)
     : undefined;
 
   const handleSelectDatastream = (summary: DendraSummary) => {

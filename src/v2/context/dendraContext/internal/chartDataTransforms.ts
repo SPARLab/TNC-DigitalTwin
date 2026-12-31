@@ -1,4 +1,11 @@
 import type { DendraTimeSeriesPoint } from '../../../services/dendraStationService';
+import {
+  addPreserveCalendarDays,
+  preserveDayEndInclusiveUtcMs,
+  preserveDayStartUtcMs,
+  preserveMondayBasedWeekday,
+  preserveYmd,
+} from '../../../utils/dendraPreserveCalendar';
 import type { DendraAggregation, DendraChartFilter, DendraChartPanelState } from './types';
 
 export const DEFAULT_CHART_FILTER: DendraChartFilter = {
@@ -8,15 +15,15 @@ export const DEFAULT_CHART_FILTER: DendraChartFilter = {
 };
 
 export function toDateInputValue(epochMs: number): string {
-  return new Date(epochMs).toISOString().slice(0, 10);
+  return preserveYmd(epochMs);
 }
 
-function startOfUtcDay(date: string): number {
-  return Date.parse(`${date}T00:00:00.000Z`);
+function startOfPreserveDay(date: string): number {
+  return preserveDayStartUtcMs(date) ?? Number.NaN;
 }
 
-function endOfUtcDay(date: string): number {
-  return Date.parse(`${date}T23:59:59.999Z`);
+function endOfPreserveDay(date: string): number {
+  return preserveDayEndInclusiveUtcMs(date) ?? Number.NaN;
 }
 
 function startOfUtcHour(epochMs: number): number {
@@ -25,12 +32,10 @@ function startOfUtcHour(epochMs: number): number {
   return d.getTime();
 }
 
-function startOfUtcWeek(epochMs: number): number {
-  const d = new Date(epochMs);
-  const dayOffset = (d.getUTCDay() + 6) % 7;
-  d.setUTCHours(0, 0, 0, 0);
-  d.setUTCDate(d.getUTCDate() - dayOffset);
-  return d.getTime();
+function startOfPreserveWeek(epochMs: number): number {
+  const ymd = preserveYmd(epochMs);
+  const weekStartYmd = addPreserveCalendarDays(ymd, -preserveMondayBasedWeekday(epochMs));
+  return weekStartYmd ? (preserveDayStartUtcMs(weekStartYmd) ?? epochMs) : epochMs;
 }
 
 function aggregatePoints(
@@ -44,9 +49,9 @@ function aggregatePoints(
   for (const point of points) {
     const bucketTs =
       aggregation === 'weekly'
-        ? startOfUtcWeek(point.timestamp)
+        ? startOfPreserveWeek(point.timestamp)
         : aggregation === 'daily'
-          ? startOfUtcDay(toDateInputValue(point.timestamp))
+          ? startOfPreserveDay(toDateInputValue(point.timestamp))
           : startOfUtcHour(point.timestamp);
 
     const current = buckets.get(bucketTs);
@@ -72,8 +77,8 @@ export function applyChartFilter(
 ): DendraTimeSeriesPoint[] {
   if (rawData.length === 0) return [];
 
-  const startTs = filter.startDate ? startOfUtcDay(filter.startDate) : Number.NEGATIVE_INFINITY;
-  const endTs = filter.endDate ? endOfUtcDay(filter.endDate) : Number.POSITIVE_INFINITY;
+  const startTs = filter.startDate ? startOfPreserveDay(filter.startDate) : Number.NEGATIVE_INFINITY;
+  const endTs = filter.endDate ? endOfPreserveDay(filter.endDate) : Number.POSITIVE_INFINITY;
   const inRange = rawData.filter((point) => point.timestamp >= startTs && point.timestamp <= endTs);
   return aggregatePoints(inRange, filter.aggregation);
 }

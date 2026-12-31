@@ -20,13 +20,13 @@ import {
   DENDRA_SERIES_COLORS,
   DendraMultiSeriesChart,
 } from './DendraMultiSeriesChart';
+import {
+  addPreserveCalendarDays,
+  todayYmdPreserve,
+} from '../../../utils/dendraPreserveCalendar';
 
 const PREVIEW_STATION_COUNT = 3;
 const CANDIDATE_STATION_LIMIT = 10;
-
-function toYmd(date: Date): string {
-  return date.toISOString().slice(0, 10);
-}
 
 interface StationSeries {
   station: DendraStation;
@@ -147,10 +147,8 @@ export function DendraOverviewPreviewChart() {
 
       setLoading(true);
       setError(null);
-      const end = new Date();
-      const start = new Date(end.getTime() - 7 * 24 * 60 * 60 * 1000);
-      const startDate = toYmd(start);
-      const endDate = toYmd(end);
+      const endDate = todayYmdPreserve();
+      const startDate = addPreserveCalendarDays(endDate, -7) ?? endDate;
 
       try {
         const fetched = await Promise.all(
@@ -251,8 +249,8 @@ export function DendraOverviewPreviewChart() {
     [previewSeries],
   );
   const weekRange = useMemo(() => {
-    const endDate = toYmd(new Date());
-    const startDate = toYmd(new Date(Date.now() - 7 * 24 * 60 * 60 * 1000));
+    const endDate = todayYmdPreserve();
+    const startDate = addPreserveCalendarDays(endDate, -7) ?? endDate;
     return { startDate, endDate };
   }, []);
 

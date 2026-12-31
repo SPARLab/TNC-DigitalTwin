@@ -18,8 +18,9 @@ import {
   START_AFTER_END_MESSAGE,
   clampDateToToday,
   isStartAfterEnd,
-  todayYmdLocal,
+  todayYmdPreserve,
 } from '../../../utils/dendraDateGuards';
+import { addPreserveCalendarDays } from '../../../utils/dendraPreserveCalendar';
 import { InlineLoadingRow } from '../../shared/loading/LoadingPrimitives';
 import { SpatialQuerySection } from '../shared/SpatialQuerySection';
 import {
@@ -32,14 +33,10 @@ import {
   type DendraBrowseFilterState,
 } from './DendraBrowseChartModal';
 
-function toYmd(date: Date): string {
-  return date.toISOString().slice(0, 10);
-}
-
 function defaultWeekRange(): { startDate: string; endDate: string } {
-  const end = new Date();
-  const start = new Date(end.getTime() - 7 * 24 * 60 * 60 * 1000);
-  return { startDate: toYmd(start), endDate: toYmd(end) };
+  const endDate = todayYmdPreserve();
+  const startDate = addPreserveCalendarDays(endDate, -7) ?? endDate;
+  return { startDate, endDate };
 }
 
 export function DendraBrowseTab() {
@@ -71,7 +68,7 @@ export function DendraBrowseTab() {
   } = useMap();
 
   const weekDefaults = useMemo(() => defaultWeekRange(), []);
-  const todayMax = todayYmdLocal();
+  const todayMax = todayYmdPreserve();
   const [selectedStreamNames, setSelectedStreamNames] = useState<string[]>([]);
   const [selectedStationIds, setSelectedStationIds] = useState<number[]>([]);
   /** When false (default), all eligible stations are included. */
