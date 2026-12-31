@@ -1,18 +1,14 @@
 // ============================================================================
 // Shared date helpers for Dendra chart pickers (no future dates; start ≤ end).
+// "Today" is the Dangermond Preserve calendar day, not the browser timezone.
 // ============================================================================
 
-/** Today's date as YYYY-MM-DD in local time (matches `<input type="date">`). */
-export function todayYmdLocal(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
+import { todayYmdPreserve } from './dendraPreserveCalendar';
 
-/** Clamp a YYYY-MM-DD string so it never exceeds today. */
-export function clampDateToToday(value: string, today = todayYmdLocal()): string {
+export { todayYmdPreserve };
+
+/** Clamp a YYYY-MM-DD string so it never exceeds the preserve's today. */
+export function clampDateToToday(value: string, today = todayYmdPreserve()): string {
   if (!value) return value;
   return value > today ? today : value;
 }

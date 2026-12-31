@@ -4,7 +4,7 @@ import {
   START_AFTER_END_MESSAGE,
   clampDateToToday,
   isStartAfterEnd,
-  todayYmdLocal,
+  todayYmdPreserve,
 } from '../../../utils/dendraDateGuards';
 
 interface DatastreamFilterSectionProps {
@@ -43,7 +43,7 @@ export function DatastreamFilterSection({
   onSaveAsNewView,
 }: DatastreamFilterSectionProps) {
   const disableInputs = !chartMatchesSelectedDatastream || chartLoading;
-  const todayMax = todayYmdLocal();
+  const todayMax = todayYmdPreserve();
   const effectiveMax = chartMaxDate && chartMaxDate < todayMax ? chartMaxDate : todayMax;
   const dateRangeInvalid = isStartAfterEnd(startDate, endDate);
 

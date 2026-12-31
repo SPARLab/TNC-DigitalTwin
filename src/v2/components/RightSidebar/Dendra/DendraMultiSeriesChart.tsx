@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { RotateCcw } from 'lucide-react';
 import type { DendraTimeSeriesPoint } from '../../../services/dendraStationService';
+import { formatPreserveDate, formatPreserveDateTime } from '../../../utils/dendraPreserveCalendar';
 import { DendraRawDataCaution } from './DendraRawDataCaution';
 
 export const DENDRA_SERIES_COLORS = ['#0d9488', '#2563eb', '#d97706', '#7c3aed', '#dc2626'] as const;
@@ -639,7 +640,7 @@ export function DendraMultiSeriesChart({
                   fill="#64748b"
                   fontSize={11}
                 >
-                  {new Date(timestamp).toLocaleDateString('en-US', {
+                  {formatPreserveDate(timestamp, {
                     month: 'short',
                     day: 'numeric',
                     year: 'numeric',
@@ -701,7 +702,7 @@ export function DendraMultiSeriesChart({
             style={{ left: hover.left, top: hover.top }}
           >
             <p className="mb-1 font-medium text-slate-700">
-              {new Date(hover.timestamp).toLocaleString('en-US', {
+              {formatPreserveDateTime(hover.timestamp, {
                 month: 'short',
                 day: 'numeric',
                 year: 'numeric',

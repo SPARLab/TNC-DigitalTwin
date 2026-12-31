@@ -17,7 +17,7 @@ import {
   START_AFTER_END_MESSAGE,
   clampDateToToday,
   isStartAfterEnd,
-  todayYmdLocal,
+  todayYmdPreserve,
 } from '../../../utils/dendraDateGuards';
 import { DendraMultiSeriesChart } from './DendraMultiSeriesChart';
 import {
@@ -83,7 +83,7 @@ export function DendraBrowseChartModal({
   const [pinFeedback, setPinFeedback] = useState<string | null>(null);
   const [appliedQueryKey, setAppliedQueryKey] = useState('');
   const wasOpenRef = useRef(false);
-  const todayMax = todayYmdLocal();
+  const todayMax = todayYmdPreserve();
   const { pinMultiChart, updatePinnedMultiChart, closePinnedMultiChart, pinnedMultiCharts } = useDendra();
   const { activeLayer } = useLayers();
   const {

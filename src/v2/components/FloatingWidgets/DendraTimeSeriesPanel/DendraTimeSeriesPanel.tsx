@@ -16,6 +16,7 @@ import {
 import { useDendra } from '../../../context/DendraContext';
 import { useLayers } from '../../../context/LayerContext';
 import { formatStationDisplayName, formatValue, formatTimestamp } from '../../../services/dendraStationService';
+import { formatPreserveDate, formatPreserveDateTime } from '../../../utils/dendraPreserveCalendar';
 
 export function DendraTimeSeriesPanel() {
   const { chartPanels } = useDendra();
@@ -259,8 +260,7 @@ function ChartPanel({ panelId }: { panelId: string }) {
           const arr = params as { name: string; value: number }[];
           if (!arr?.length) return '';
           const p = arr[0];
-          const date = new Date(p.name);
-          const formatted = date.toLocaleString('en-US', {
+          const formatted = formatPreserveDateTime(Date.parse(p.name), {
             month: 'short', day: 'numeric', year: 'numeric',
             hour: 'numeric', minute: '2-digit', hour12: true,
           });
@@ -285,7 +285,7 @@ function ChartPanel({ panelId }: { panelId: string }) {
         type: 'category', data: timestamps,
         axisLine: { lineStyle: { color: '#94a3b8' } },
         axisLabel: {
-          formatter: (v: string) => new Date(v).toLocaleDateString('en-US', {
+          formatter: (v: string) => formatPreserveDate(Date.parse(v), {
             month: 'short',
             day: 'numeric',
             year: 'numeric',
